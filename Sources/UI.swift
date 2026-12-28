@@ -181,16 +181,22 @@ struct ClipboardTab: View {
     @ObservedObject var c = Clipboard.shared
     @State private var q = ""
     @AppStorage("clipboardOn") var on = true
+    @AppStorage("shotCopy") var shots = true
+    @ObservedObject var watcher = ShotWatcher.shared
     var body: some View {
         HStack { TextField("Поиск", text: $q).textFieldStyle(.roundedBorder); Button("Очистить") { c.clear() } }
         Toggle("Запоминать скопированное", isOn: $on)
-        Text("⌃⌥V: быстрый поиск и вставка. ⌃⌥B: вставить без оформления.").font(.caption).foregroundColor(.secondary)
+        Toggle("Сразу копировать новые скриншоты", isOn: $shots)
+        if shots && watcher.blocked {
+            Text("Нет доступа к папке со скриншотами. Включите её для «Пульта»: «Конфиденциальность и безопасность → Файлы и папки».").font(.caption).foregroundColor(.red)
+        }
+        Text("⌥V: окно буфера у курсора. ⌃⌥B: вставить без оформления.").font(.caption).foregroundColor(.secondary)
         let l = c.filtered(q)
         if l.isEmpty { Text("Скопируйте что-нибудь, и оно появится здесь.").foregroundColor(.secondary) }
         LazyVStack(spacing: 4) {
             ForEach(l) { i in
                 HStack(spacing: 8) {
-                    if case .image(let d) = i.body, let n = NSImage(data: d) { Image(nsImage: n).resizable().scaledToFit().frame(width: 44, height: 30) }
+                    if let n = i.thumb { Image(nsImage: n).resizable().scaledToFit().frame(width: 84, height: 52) }
                     else { Image(systemName: i.icon).foregroundColor(.secondary) }
                     Text(i.title).lineLimit(2)
                     Spacer(minLength: 4)
@@ -220,7 +226,7 @@ struct ToolsTab: View {
         }
         LazyVGrid(columns: two, spacing: 8) {
             Group {
-            Tile(title: "Поиск", icon: "magnifyingglass", keys: "⌥Пробел") { hidePopover(); SearchPanel.shared.toggle(.apps) }
+            Tile(title: "Поиск", icon: "magnifyingglass", keys: "⌥Пробел") { hidePopover(); SearchPanel.shared.toggle() }
             Tile(title: "Снимок", icon: "camera.viewfinder", keys: "⌃⌥S") { hidePopover(); Tools.screenshot() }
             Tile(title: "Текст и QR", icon: "text.viewfinder", keys: "⌃⌥T") { hidePopover(); Tools.ocr() }
             Tile(title: "Пипетка", icon: "eyedropper", keys: "⌃⌥P") { hidePopover(); Tools.pickColor() }

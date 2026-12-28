@@ -53,7 +53,8 @@ enum Tools {
     }
     static func screenshot() {
         guard screenAccess() else { return }
-        Shell.run("/usr/sbin/screencapture", ["-i", "-c"])
+        Clipboard.shared.shooting = true
+        Shell.run("/usr/sbin/screencapture", ["-i", "-c"]) { _, _ in Clipboard.shared.poll(); Clipboard.shared.shooting = false }
     }
     static func record() { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app")) }
     static func ocr() {

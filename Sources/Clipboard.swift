@@ -5,12 +5,26 @@ struct ClipItem: Identifiable {
     let id = UUID()
     let body: Body
     var pinned = false
+    let thumb: NSImage?
+    private let about: String
+    init(body: Body, pinned: Bool = false, shot: Bool = false) {
+        self.body = body; self.pinned = pinned
+        guard case .image(let d) = body else { thumb = nil; about = ""; return }
+        let (t, size) = ShotWatcher.thumb(d)
+        thumb = t
+        about = [shot ? "Скриншот" : "Изображение", Date().formatted(date: .omitted, time: .shortened), size].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
     var title: String {
         switch body {
         case .text(let s): return String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)).replacingOccurrences(of: "\n", with: " ")
-        case .image(let d): return "Изображение, \(d.count / 1024) КБ"
+        case .image: return about
         case .files(let u): return u.map(\.lastPathComponent).joined(separator: ", ")
         }
+    }
+    /// Начало текста с переносами строк, для карточки
+    var preview: String {
+        if case .text(let s) = body { return String(s.drop { $0.isWhitespace }.prefix(400)) }
+        return title
     }
     var icon: String {
         switch body { case .text: return "text.alignleft"; case .image: return "photo"; case .files: return "doc" }
@@ -29,6 +43,8 @@ struct ClipItem: Identifiable {
 final class Clipboard: ObservableObject {
     static let shared = Clipboard()
     @Published var items: [ClipItem] = []
+    /// Идёт снимок по ⌃⌥S: следующая картинка в буфере будет скриншотом
+    var shooting = false
     private var count = NSPasteboard.general.changeCount
     private var timer: Timer?
     private let d = UserDefaults.standard
@@ -40,7 +56,7 @@ final class Clipboard: ObservableObject {
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
-    private func poll() {
+    func poll() {
         let pb = NSPasteboard.general
         guard pb.changeCount != count else { return }
         count = pb.changeCount
@@ -55,7 +71,7 @@ final class Clipboard: ObservableObject {
             if d.bool(forKey: "autoCleanURL"), let c = URLCleaner.clean(s), c != s { s = c; put(.text(c)) }
             if s.utf8.count < 2_000_000 { add(ClipItem(body: .text(s))) }
         } else if let i = pb.data(forType: .png) ?? pb.data(forType: .tiff), i.count < 20_000_000 {
-            add(ClipItem(body: .image(i)))
+            add(ClipItem(body: .image(i), shot: shooting))
         }
     }
     func add(_ item: ClipItem) {
@@ -64,16 +80,40 @@ final class Clipboard: ObservableObject {
         items.insert(item, at: 0)
         let loose = items.filter { !$0.pinned }
         if loose.count > 100, let last = loose.last { items.removeAll { $0.id == last.id } }
+        let drop = Self.excess(items.map { i in if !i.pinned, case .image(let d) = i.body { return d.count }; return nil })
+        if !drop.isEmpty { items = items.enumerated().filter { !drop.contains($0.offset) }.map(\.element) }
+    }
+    /// Картинки тяжёлые: храним не больше 30 последних и не больше 150 МБ. Самая новая остаётся всегда.
+    static func excess(_ sizes: [Int?], count: Int = 30, bytes: Int = 150_000_000) -> Set<Int> {
+        var n = 0, sum = 0, out: Set<Int> = []
+        for (i, s) in sizes.enumerated() {
+            guard let s = s else { continue }
+            n += 1; sum += s
+            if n > 1, n > count || sum > bytes { out.insert(i) }
+        }
+        return out
+    }
+    func addShot(_ png: Data) {
+        put(.image(png))
+        if d.bool(forKey: "clipboardOn") { add(ClipItem(body: .image(png), shot: true)) }
+        HUD.show("Скриншот скопирован")
     }
     private func put(_ b: ClipItem.Body) {
         let pb = NSPasteboard.general
         pb.clearContents()
         switch b {
         case .text(let s): pb.setString(s, forType: .string)
-        case .image(let i): if let img = NSImage(data: i) { pb.writeObjects([img]) }
+        case .image(let i): Self.write(i, to: pb)
         case .files(let u): pb.writeObjects(u as [NSURL])
         }
         count = pb.changeCount
+    }
+    /// PNG для современных программ и TIFF для старых
+    static func write(_ i: Data, to pb: NSPasteboard) {
+        let item = NSPasteboardItem()
+        if let p = ShotWatcher.png(i) { item.setData(p, forType: .png) }
+        if let t = NSBitmapImageRep(data: i)?.tiffRepresentation(using: .lzw, factor: 0) { item.setData(t, forType: .tiff) }
+        pb.writeObjects([item])
     }
     func copy(_ i: ClipItem) { put(i.body); add(i) }
     func copyText(_ s: String) { put(.text(s)); if d.bool(forKey: "clipboardOn") { add(ClipItem(body: .text(s))) } }
@@ -92,7 +132,10 @@ final class Clipboard: ObservableObject {
     }
     func remove(_ i: ClipItem) { items.removeAll { $0.id == i.id }; savePins() }
     func clear() { items.removeAll { !$0.pinned } }
+    /// Самопроверка отключает запись, чтобы не тронуть настоящие закреплённые тексты
+    var savesPins = true
     private func savePins() {
+        guard savesPins else { return }
         d.set(items.compactMap { i -> String? in if i.pinned, case .text(let s) = i.body { return s }; return nil }, forKey: "pins")
     }
     func filtered(_ q: String) -> [ClipItem] {

@@ -35,20 +35,17 @@ struct SearchRow: Identifiable {
 }
 
 final class SearchPanel: NSObject, ObservableObject, NSWindowDelegate {
-    enum Mode { case apps, clipboard }
     static let shared = SearchPanel()
     @Published var query = "" { didSet { update() } }
     @Published var rows: [SearchRow] = []
     @Published var index = 0
-    @Published var mode = Mode.apps
     private var panel: KeyPanel?
     private var monitor: Any?
     private var apps: [(String, URL)] = []
 
-    func toggle(_ m: Mode) {
-        if panel != nil { let same = mode == m; close(); if same { return } }
-        mode = m
-        if m == .apps { loadApps() }
+    func toggle() {
+        if panel != nil { close(); return }
+        loadApps()
         query = ""
         let p = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false
@@ -100,12 +97,6 @@ final class SearchPanel: NSObject, ObservableObject, NSWindowDelegate {
     func update() {
         index = 0
         let q = query.trimmingCharacters(in: .whitespaces)
-        if mode == .clipboard {
-            rows = Clipboard.shared.filtered(q).prefix(60).map { c in
-                SearchRow(id: c.id.uuidString, title: c.title, detail: c.pinned ? "закреплено" : "", icon: NSImage(systemSymbolName: c.icon, accessibilityDescription: nil)) { Clipboard.shared.paste(c) }
-            }
-            return
-        }
         var r: [SearchRow] = []
         if let v = Calc.eval(q) {
             let s = String(format: "%.10g", v)
@@ -132,8 +123,8 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Image(systemName: model.mode == .apps ? "magnifyingglass" : "doc.on.clipboard").foregroundColor(.secondary)
-                TextField(model.mode == .apps ? "Программа или пример, например 12*7" : "Поиск в истории буфера", text: $model.query)
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField("Программа или пример, например 12*7", text: $model.query)
                     .textFieldStyle(.plain).font(.system(size: 20)).focused($focus)
             }.padding(16)
             Divider()

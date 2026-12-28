@@ -23,11 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = NSHostingController(rootView: RootView())
         WindowManager.shared.start(); Clipboard.shared.start(); InputTap.shared.start(); Switcher.shared.start(); Hotkeys.shared.start()
         NSLog("Pult: accessibility=%d screen=%d", Access.trusted ? 1 : 0, CGPreflightScreenCaptureAccess() ? 1 : 0)
+        NSLog("Pult: занятых сочетаний: %d", Hotkeys.shared.failed.count)
         if !Access.trusted { Access.request() }
         SystemMonitor.shared.onTick = { [weak self] in self?.updateTitle() }
         Alerts.shared.start()
         FinderBridge.shared.start()
         EdgeSnap.shared.start()
+        ShotWatcher.shared.start()
         SystemMonitor.shared.alerts = true
         SystemMonitor.shared.start()
     }
@@ -96,6 +98,8 @@ func selftest() -> Never {
     let ws = WorkSet(name: "Работа", apps: [SetApp(id: "com.apple.Safari", name: "Safari", screen: 0, rects: [half])], links: ["https://mail.ru"], hideOthers: true)
     check("наборы: сохранение", (try? JSONDecoder().decode(WorkSet.self, from: JSONEncoder().encode(ws))) == ws)
     check("Finder: список файлов", FinderBridge.paths("/a/б в.png\n/c.pdf\n\n").map(\.path) == ["/a/б в.png", "/c.pdf"])
+    shotTest { check($0, $1, $2) }
+    clipPanelTest { check($0, $1, $2) }
     let sf = NSRect(x: 0, y: 0, width: 1680, height: 1050), sf2 = NSRect(x: 1680, y: 0, width: 1000, height: 800)
     func z(_ x: CGFloat, _ y: CGFloat) -> Snap? { EdgeSnap.zone(NSPoint(x: x, y: y), sf, bar: 24) }
     check("края: зоны", z(0, 500) == .left && z(1679, 500) == .right && z(800, 1049) == .full && z(0, 1040) == .topLeft && z(1679, 1000) == .topRight
@@ -135,6 +139,61 @@ func selftest() -> Never {
     print(bad == 0 ? "ВСЁ В ПОРЯДКЕ" : "ОШИБОК: \(bad)")
     exit(bad == 0 ? 0 : 1)
 }
+func clipPanelTest(_ check: (String, Bool, String) -> Void) {
+    let f = NSRect(x: 0, y: 0, width: 1680, height: 1000), s = NSSize(width: 360, height: 460)
+    func at(_ x: CGFloat, _ y: CGFloat) -> NSPoint { ClipPanel.place(NSRect(x: x, y: y, width: 1, height: 20), s, in: f) }
+    check("окно буфера: место", at(500, 800) == NSPoint(x: 500, y: 332) && at(500, 100) == NSPoint(x: 500, y: 128) && at(1670, 800).x == 1312 && at(-5, 800).x == 8
+        && ClipPanel.place(NSRect(x: 10, y: 300, width: 1, height: 20), s, in: NSRect(x: 0, y: 0, width: 800, height: 600)).y == 132, "")
+    let a = ClipItem(body: .text("Привет\nмир")), b = ClipItem(body: .files([URL(fileURLWithPath: "/a/отчёт.pdf")])), c = ClipItem(body: .text("код"), pinned: true)
+    func ids(_ k: ClipPanel.Kind, _ q: String) -> [UUID] { ClipPanel.pick([a, b, c], k, q).map(\.id) }
+    check("окно буфера: разделы и поиск", ids(.all, "") == [a.id, b.id, c.id] && ids(.text, "") == [a.id, c.id] && ids(.image, "").isEmpty && ids(.pinned, "") == [c.id]
+        && ids(.all, "МИР") == [a.id] && ids(.all, "отчёт") == [b.id], "")
+    Clipboard.shared.savesPins = false
+    let old = Clipboard.shared.items, p = ClipPanel()
+    Clipboard.shared.items = [a, b]
+    let down = p.key(125, command: false) && p.key(125, command: false) && p.index == 1
+    let up = p.key(126, command: false) && p.key(126, command: false) && p.index == 0
+    let tab = p.key(48, command: false) && p.kind == .text
+    let del = p.key(51, command: true) && Clipboard.shared.items.map(\.id) == [b.id]
+    check("окно буфера: клавиши", down && up && tab && del && !p.key(0, command: false), "")
+    Clipboard.shared.items = old
+}
+func shotTest(_ check: (String, Bool, String) -> Void) {
+    let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("pult-" + UUID().uuidString)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    func pic(_ w: Int, _ type: NSBitmapImageRep.FileType) -> Data {
+        NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: 20, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: type, properties: [:])!
+    }
+    func save(_ n: String, _ d: Data, shot: Bool) {
+        // Как macOS: сначала скрытый файл с пометкой, затем переименование
+        let h = dir.appendingPathComponent("." + n), yes = try! PropertyListSerialization.data(fromPropertyList: true, format: .binary, options: 0)
+        try? d.write(to: h)
+        if shot { _ = yes.withUnsafeBytes { setxattr(h.path, ShotWatcher.mark, $0.baseAddress, yes.count, 0, 0) } }
+        try? fm.moveItem(at: h, to: dir.appendingPathComponent(n))
+    }
+    func wait(_ t: Double) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+    var got: [Data] = []
+    let w = ShotWatcher(folder: dir)
+    w.onShot = { got.append($0) }
+    w.start(); wait(0.5)
+    let one = pic(31, .png)
+    save("Снимок 1.png", one, shot: true); wait(0.4)
+    save("чужая.png", pic(32, .png), shot: false); save("запись.mov", one, shot: true); wait(0.4)
+    try? fm.moveItem(at: dir.appendingPathComponent("Снимок 1.png"), to: dir.appendingPathComponent("другое имя.png")); wait(0.4)
+    check("скриншоты: только новые и один раз", got == [one], "\(got.count)")
+    save("Снимок 2.jpg", pic(33, .jpeg), shot: true); wait(0.4)
+    check("скриншоты: JPEG в PNG", got.count == 2 && got.last?.starts(with: [0x89, 0x50]) == true, "\(got.count)")
+    w.stop()
+    let pb = NSPasteboard(name: .init("pult-test")); pb.clearContents(); Clipboard.write(one, to: pb)
+    check("скриншоты: запись в буфер", pb.data(forType: .png) == one && pb.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 31, "")
+    pb.releaseGlobally()
+    let item = ClipItem(body: .image(one), shot: true)
+    check("скриншоты: подпись", item.thumb != nil && item.title.hasPrefix("Скриншот") && item.title.hasSuffix("31×20"), item.title)
+    check("буфер: предел картинок", Clipboard.excess([5, nil, 5, 5], count: 2, bytes: 100) == [3] && Clipboard.excess([60, 60, nil], count: 9, bytes: 100) == [1]
+        && Clipboard.excess([500], count: 9, bytes: 100).isEmpty, "")
+}
 func savePNG(_ v: NSView, _ f: URL) {
     v.layoutSubtreeIfNeeded()
     guard let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -145,6 +204,11 @@ func snapshots(_ dir: String) -> Never {
     AudioControl.shared.refresh()
     let m = SystemMonitor.shared
     m.panelVisible = true; m.tick()
+    if let d = try? Data(contentsOf: URL(fileURLWithPath: "/System/Library/CoreServices/DefaultDesktop.heic")), let s = CGImageSourceCreateWithData(d as CFData, nil),
+       let i = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1200] as [CFString: Any] as CFDictionary),
+       let p = NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:]) {
+        Clipboard.shared.items = [ClipItem(body: .image(p), shot: true), ClipItem(body: .text("Пример текста"))]
+    }
     for t in Tab.allCases {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 540), styleMask: .borderless, backing: .buffered, defer: false)
         let v = NSHostingView(rootView: RootView(tab: t).background(Color(nsColor: .windowBackgroundColor)))
@@ -153,6 +217,12 @@ func snapshots(_ dir: String) -> Never {
         m.tick()
         savePNG(v, URL(fileURLWithPath: dir).appendingPathComponent("\(t.rawValue).png"))
     }
+    Clipboard.shared.items += [ClipItem(body: .text("Первая строка\nВторая строка подлиннее, чтобы проверить перенос на карточке\nТретья")), ClipItem(body: .files([URL(fileURLWithPath: "/a/отчёт.pdf")]))]
+    let pv = NSHostingView(rootView: ClipView(model: ClipPanel.shared).background(Color(nsColor: .windowBackgroundColor)))
+    let pw = NSWindow(contentRect: NSRect(origin: .zero, size: ClipPanel.size), styleMask: .borderless, backing: .buffered, defer: false)
+    pw.contentView = pv
+    RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+    savePNG(pv, URL(fileURLWithPath: dir).appendingPathComponent("clip-window.png"))
     for (n, f) in [("convert-empty", []), ("convert-files", ["/System/Library/CoreServices/DefaultDesktop.heic", "/Библиотека/договор.pdf"]), ("convert-docs", ["/Библиотека/договор.docx", "/Библиотека/отчёт.docx"])] {
         let cm = ConvertModel(); cm.files = f.map { URL(fileURLWithPath: $0) }
         if !f.isEmpty { cm.format = .pdf }
@@ -174,7 +244,7 @@ func snapshots(_ dir: String) -> Never {
     exit(0)
 }
 
-UserDefaults.standard.register(defaults: ["barCPU": true, "barTemp": true, "clipboardOn": true, "smoothOn": true, "smoothSpeed": 1.0, "smoothTau": 0.09,
+UserDefaults.standard.register(defaults: ["barCPU": true, "barTemp": true, "clipboardOn": true, "shotCopy": true, "smoothOn": true, "smoothSpeed": 1.0, "smoothTau": 0.09,
     "edgeSnap": true, "alertsOn": true, "alertHeat": true, "heatLimit": 95.0, "alertCPU": true, "alertMemory": true, "alertBattery": true, "alertDisk": true])
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

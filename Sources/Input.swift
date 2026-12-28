@@ -203,10 +203,11 @@ final class Hotkeys {
             (kVK_ANSI_U, .topLeft), (kVK_ANSI_I, .topRight), (kVK_ANSI_J, .bottomLeft), (kVK_ANSI_K, .bottomRight), (kVK_Return, .full),
             (kVK_ANSI_C, .center), (kVK_ANSI_N, .nextDisplay), (kVK_Delete, .restore)]
         for (k, s) in snaps { add(k, co, s.keys) { WindowManager.shared.apply(s) } }
-        add(kVK_Space, optionKey, "⌥Пробел") { SearchPanel.shared.toggle(.apps) }
+        add(kVK_Space, optionKey, "⌥Пробел") { SearchPanel.shared.toggle() }
         add(kVK_Tab, optionKey, "⌥Tab") { Switcher.shared.trigger(1) }
         add(kVK_Tab, optionKey | shiftKey, "⌥⇧Tab") { Switcher.shared.trigger(-1) }
-        add(kVK_ANSI_V, co, "⌃⌥V") { SearchPanel.shared.toggle(.clipboard) }
+        add(kVK_ANSI_V, optionKey, "⌥V") { ClipPanel.shared.toggle() }
+        add(kVK_ANSI_V, co, "⌃⌥V") { ClipPanel.shared.toggle() }
         add(kVK_ANSI_B, co, "⌃⌥B") { Clipboard.shared.pastePlain() }
         add(kVK_ANSI_S, co, "⌃⌥S") { Tools.screenshot() }
         add(kVK_ANSI_T, co, "⌃⌥T") { Tools.ocr() }

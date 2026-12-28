@@ -20,6 +20,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Чтобы брать выделенные файлы из Finder, переключать тёмную тему и очищать Корзину по вашей команде.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Чтобы сразу копировать новые скриншоты в буфер обмена.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Чтобы сразу копировать новые скриншоты, если они сохраняются в эту папку.</string>
 <key>NSServices</key><array><dict>
 <key>NSMenuItem</key><dict><key>default</key><string>Преобразовать в Пульте</string></dict>
 <key>NSMessage</key><string>convertFiles</string>
